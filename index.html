@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Coș cumpărături</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#77756e;--ac:#0f7b5f;--acx:#fff;--bd:#e3e1d9;--rd:#c0392b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--card:#201f1d;--tx:#f2f0ea;--mut:#9b988f;--ac:#3cc29b;--acx:#06251c;--bd:#33312d;--rd:#ef7a6b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141413;--card:#201f1d;--tx:#f2f0ea;--mut:#9b988f;--ac:#3cc29b;--acx:#06251c;--bd:#33312d;--rd:#ef7a6b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:150px}
+header{position:sticky;top:env(safe-area-inset-top,0px);background:var(--ac);color:var(--acx);padding:14px 18px;z-index:5;display:flex;justify-content:space-between;align-items:center}
+header small{opacity:.8;display:block;font-size:13px}
+#total{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}
+#rst{border:1px solid currentColor;background:transparent;color:inherit;border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600}
+#rst.on{background:var(--rd);border-color:var(--rd);color:#fff}
+main{padding:14px;max-width:560px;margin:auto}
+.item{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.item .i{flex:1;min-width:0}
+.item b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item span{color:var(--mut);font-size:13px}
+.sub{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.q{display:flex;align-items:center;gap:6px;margin-top:6px}
+.q button{width:32px;height:32px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font-size:18px}
+.x{background:none;border:0;color:var(--rd);font-size:20px;padding:6px}
+.empty{text-align:center;color:var(--mut);padding:40px 10px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--bd);display:flex;flex-wrap:wrap;gap:8px;z-index:5}
+.btn{flex:1;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:600;background:var(--ac);color:var(--acx)}
+.btn.s{background:var(--card);color:var(--tx);border:1px solid var(--bd)}
+.bar .btn.w{flex:1 1 100%}
+#scan{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}
+#scan video{flex:1;width:100%;object-fit:cover;min-height:0}
+#scan .t{position:absolute;top:calc(14px + env(safe-area-inset-top,0px));left:12px;right:12px;text-align:center;color:#fff;font-weight:600;text-shadow:0 1px 4px #000}
+#scan .fr{position:absolute;left:8%;right:8%;top:30%;height:30%;border:3px solid #3cc29b;border-radius:14px;pointer-events:none}
+#scan .b{position:absolute;bottom:calc(20px + env(safe-area-inset-bottom,0px));left:20px;right:20px;display:flex;gap:10px}
+#scan .b button{flex:1;padding:14px;border-radius:12px;border:0;font-size:16px;font-weight:600}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:30;display:none;align-items:flex-end;overflow:auto}
+#sheet .p{background:var(--card);width:100%;max-width:560px;margin:auto auto 0;border-radius:18px 18px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px))}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input[type=text],input[type=number]{width:100%;padding:13px;font-size:20px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)}
+.row{display:flex;gap:10px}.row>div{flex:1}
+.sw{display:flex;align-items:center;gap:8px;margin-top:12px}
+.sw input{width:22px;height:22px}
+#pv{margin-top:12px;font-size:22px;font-weight:700;text-align:right}
+#msg{font-size:13px;margin-top:6px;color:var(--ac)}
+</style>
+</head>
+<body>
+<header><div><small id="cnt">0 produse</small><span id="total">0,00</span> lei</div><button id="rst" onclick="reset()">Resetează</button></header>
+<main><div id="list"></div></main>
+
+<div class="bar">
+  <button class="btn w" onclick="startScan('code')">📷 Scanează produs (cod de bare)</button>
+  <button class="btn s" onclick="startScan('label')">🏷️ Scanează eticheta</button>
+  <button class="btn s" onclick="openSheet(null,false,{})">+ Manual</button>
+</div>
+
+<div id="scan">
+  <video id="vid" playsinline muted></video>
+  <div class="t" id="st"></div>
+  <div class="fr"></div>
+  <div class="b"><button onclick="closeScan()">Închide</button><button id="cap" class="btn" style="display:none" onclick="capture()">Citește eticheta</button><button id="phb" class="btn" style="display:none" onclick="pickPhoto()">📸 Fă poză</button><input type="file" id="ph" accept="image/*" capture="environment" hidden></div>
+</div>
+
+<div id="sheet"><div class="p">
+  <div id="code" style="color:var(--mut);font-size:13px"></div>
+  <div id="msg"></div>
+  <label>Nume (opțional)</label>
+  <input type="text" id="nm" placeholder="ex: Lapte">
+  <div class="sw"><input type="checkbox" id="bulk" onchange="calc()"><label for="bulk" style="margin:0;font-size:15px;color:var(--tx)">Produs vrac (preț pe kg)</label></div>
+  <div class="row">
+    <div><label id="lp">Preț (lei)</label><input type="number" id="pr" inputmode="decimal" step="0.01" oninput="calc()"></div>
+    <div><label id="lq">Cantitate</label><input type="number" id="qt" inputmode="decimal" step="0.001" value="1" oninput="calc()"></div>
+  </div>
+  <div id="pv"></div>
+  <button class="btn s" style="width:100%;margin-top:10px" onclick="readPrice()">🏷️ Citește prețul de pe etichetă</button>
+  <div class="row" style="margin-top:14px">
+    <div><button class="btn s" style="width:100%" onclick="closeSheet()">Anulează</button></div>
+    <div><button class="btn" style="width:100%" onclick="saveItem()">Adaugă</button></div>
+  </div>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+/* Nimic nu se salvează în browser: totul trăiește doar cât e pagina deschisă. */
+var items=[],memo={},cur=null,mode='code',priceOnly=false,saved=null,prevMode='code',fromScan=false,reader=null,lastCode='',lastT=0,seen='',worker=null,rtimer=null;
+var $=function(i){return document.getElementById(i)};
+function fmt(n){return n.toLocaleString('ro-RO',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function render(){
+  var t=0;items.forEach(function(x){t+=x.price*x.qty});
+  $('total').textContent=fmt(t);
+  $('cnt').textContent=items.length+(items.length===1?' produs':' produse');
+  if(!items.length){$('list').innerHTML='<div class="empty">Coșul e gol.<br>Scanează un produs ca să începi.</div>';return}
+  $('list').innerHTML=items.map(function(x,i){
+    var q=x.bulk?'<span>'+fmt(x.price)+' lei/kg × '+x.qty+' kg</span>':
+      '<span>'+fmt(x.price)+' lei</span><div class="q"><button onclick="chg('+i+',-1)">−</button><b style="display:inline">'+x.qty+'</b><button onclick="chg('+i+',1)">+</button></div>';
+    return '<div class="item"><div class="i"><b>'+esc(x.name||x.code||'Produs')+'</b>'+q+'</div><div class="sub">'+fmt(x.price*x.qty)+'</div><button class="x" onclick="del('+i+')">✕</button></div>'}).join('');
+}
+function chg(i,d){items[i].qty=Math.max(1,items[i].qty+d);render()}
+function del(i){items.splice(i,1);render()}
+function reset(){
+  var b=$('rst');
+  if(!b.classList.contains('on')){b.classList.add('on');b.textContent='Sigur? Apasă din nou';clearTimeout(rtimer);rtimer=setTimeout(function(){b.classList.remove('on');b.textContent='Resetează'},3000);return}
+  items=[];memo={};clearTimeout(rtimer);b.classList.remove('on');b.textContent='Resetează';render();
+}
+function startScan(m){
+  mode=m;
+  if(!window.ZXing){alert('Scanerul nu s-a încărcat. Folosește „+ Manual”.');return}
+  $('scan').style.display='flex';seen='';
+  $('cap').style.display=m==='label'?'block':'none';$('phb').style.display='block';
+  $('st').textContent=m==='label'?'Încadrează eticheta de raft și apasă „Citește eticheta”':'Îndreaptă camera spre codul de bare';
+  reader=new ZXing.BrowserMultiFormatReader();
+  reader.decodeFromConstraints({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}},$('vid'),function(res){
+    if(!res)return;
+    var c=res.getText();
+    if(mode==='label'){seen=c;return}
+    var n=Date.now();
+    if(c===lastCode&&n-lastT<2500)return;
+    lastCode=c;lastT=n;
+    if(navigator.vibrate)navigator.vibrate(80);
+    stopScan();gotCode(c);
+  }).catch(function(e){
+    $('cap').style.display='none';$('phb').style.display='block';
+    $('st').textContent='Camera live este blocată în această pagină ('+((e&&e.name)||'eroare')+'). Apasă „Fă poză” ca să folosești aplicația Cameră a telefonului.';
+  });
+}
+function stopScan(){
+  try{if(reader)reader.reset()}catch(e){}
+  reader=null;$('scan').style.display='none';
+}
+function gotCode(c){
+  var m=memo[c];
+  if(m&&!m.bulk){
+    var e=items.find(function(x){return x.code===c&&!x.bulk});
+    if(e)e.qty++;else items.push({code:c,name:m.name,price:m.price,qty:1,bulk:false});
+    render();setTimeout(function(){startScan('code')},350);return;
+  }
+  openSheet(c,true,m||{});
+}
+/* ---------- OCR ---------- */
+function withTimeout(p,ms){return Promise.race([p,new Promise(function(_,r){setTimeout(function(){r(new Error('timeout'))},ms)})])}
+function getWorker(){
+  if(worker)return worker;
+  var v='5.1.1';
+  worker=Tesseract.createWorker('eng',1,{
+    workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@'+v+'/dist/worker.min.js',
+    corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@'+v,
+    langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'
+  });
+  return worker;
+}
+function parseLabel(d){
+  var cand=[],names=[];
+  (d.lines||[]).forEach(function(l){
+    var txt=l.text||'';
+    var unit=/(\/\s*(kg|l|litru|buc)|lei\s*\/|ron\s*\/|\bkg\b|\bpre[tț]\s*\/)/i.test(txt);
+    var ws=l.words||[];
+    ws.forEach(function(w,i){
+      var t=w.text.replace(/[^\d.,]/g,''),h=w.bbox.y1-w.bbox.y0,v=null;
+      if(/^\d{1,3}[.,]\d{2}$/.test(t))v=parseFloat(t.replace(',','.'));
+      else if(/^\d{1,3}$/.test(t)&&ws[i+1]){
+        var n=ws[i+1],t2=n.text.replace(/[^\d]/g,'');
+        if(/^\d{2}$/.test(t2)&&(n.bbox.y1-n.bbox.y0)<0.8*h)v=parseFloat(t+'.'+t2);
+      }
+      if(v!==null&&v>0)cand.push({v:v,h:h,unit:unit});
+    });
+    var letters=(txt.match(/[A-Za-zĂÂÎȘȚăâîșț]/g)||[]).length,digits=(txt.match(/\d/g)||[]).length;
+    if(!unit&&letters>=4&&digits<letters*0.3)names.push({t:txt.trim(),n:letters});
+  });
+  var pool=cand.filter(function(c){return !c.unit});if(!pool.length)pool=cand;
+  var price=null;
+  if(pool.length){
+    var mx=Math.max.apply(null,pool.map(function(c){return c.h}));
+    var top=pool.filter(function(c){return c.h>=0.85*mx});
+    price=Math.min.apply(null,top.map(function(c){return c.v}));
+  }
+  names.sort(function(a,b){return b.n-a.n});
+  return {price:price,name:names[0]?names[0].t.slice(0,40):''};
+}
+function capture(){
+  var v=$('vid');if(!v.videoWidth)return;
+  var cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;
+  cv.getContext('2d').drawImage(v,0,0);runLabel(cv,seen)}
+async function runLabel(cv,code){
+  $('scan').style.display='flex';$('cap').disabled=true;$('phb').style.display='block';$('st').textContent='Citesc eticheta… (prima dată poate dura)';
+  var out={price:null,name:''},err='';
+  try{
+    var w=await withTimeout(getWorker(),40000);
+    var r=await withTimeout(w.recognize(cv),40000);
+    out=parseLabel(r.data);
+  }catch(e){worker=null;err='Cititorul OCR nu a pornit în această pagină.'}
+  if(!code&&!priceOnly){try{code=(await new ZXing.BrowserMultiFormatReader().decodeFromImageUrl(cv.toDataURL('image/jpeg',0.9))).getText()}catch(e){}}
+  $('cap').disabled=false;stopScan();
+  var note=err?err+' Introdu prețul manual.':(out.price!==null?'Citit de pe etichetă. Verifică prețul înainte de a adăuga.':'Nu am găsit prețul. Introdu-l manual.');
+  if(priceOnly){backToSheet(out.price,note);return}
+  var m=memo[code]||{};
+  openSheet(code||null,true,{name:out.name||m.name||'',price:out.price!==null?out.price:m.price,bulk:m.bulk},note);
+}
+/* citește doar prețul pentru produsul deja scanat */
+function readPrice(){
+  saved={code:cur,nm:$('nm').value,bulk:$('bulk').checked,qt:$('qt').value,pr:$('pr').value};
+  priceOnly=true;prevMode=mode;$('sheet').style.display='none';startScan('label');
+}
+function backToSheet(price,note){
+  priceOnly=false;mode=prevMode;var s=saved;saved=null;if(!s)return;
+  cur=s.code;$('code').textContent=s.code?'Cod: '+s.code:'Produs fără cod';
+  $('nm').value=s.nm;$('bulk').checked=s.bulk;$('qt').value=s.qt;
+  $('pr').value=price!=null?price:s.pr;$('msg').textContent=note||'';
+  $('sheet').style.display='flex';calc();
+}
+function closeScan(){stopScan();if(priceOnly)backToSheet(null,'')}
+/* alternativă: poză făcută cu aplicația Cameră a telefonului */
+function pickPhoto(){$('ph').value='';$('ph').click()}
+$('ph').onchange=async function(){
+  var f=this.files[0];if(!f)return;
+  try{
+    var bm=await createImageBitmap(f),s=Math.min(1,1800/Math.max(bm.width,bm.height));
+    var cv=document.createElement('canvas');cv.width=Math.round(bm.width*s);cv.height=Math.round(bm.height*s);
+    cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);
+    if(mode==='code'&&!priceOnly){
+      stopScan();
+      try{var c=(await new ZXing.BrowserMultiFormatReader().decodeFromImageUrl(cv.toDataURL('image/jpeg',0.92))).getText();gotCode(c)}
+      catch(e){openSheet(null,false,{},'Nu am găsit cod de bare în poză. Încearcă din nou sau introdu manual.')}
+    }else runLabel(cv,'');
+  }catch(e){$('st').textContent='Nu am putut citi poza. Folosește „+ Manual”.'}
+};
+/* ---------- formular ---------- */
+function openSheet(c,scan,m,msg){
+  cur=c;fromScan=scan;m=m||{};
+  $('code').textContent=c?'Cod: '+c:'Produs fără cod';
+  $('msg').textContent=msg||'';
+  $('nm').value=m.name||'';$('bulk').checked=!!m.bulk;
+  $('pr').value=m.price!=null?m.price:'';$('qt').value=1;
+  $('sheet').style.display='flex';calc();
+  setTimeout(function(){$('pr').focus()},100);
+}
+function closeSheet(){$('sheet').style.display='none';if(fromScan)setTimeout(function(){startScan(mode)},200)}
+function calc(){
+  var b=$('bulk').checked,p=parseFloat($('pr').value)||0,q=parseFloat($('qt').value)||0;
+  $('lp').textContent=b?'Preț (lei/kg)':'Preț (lei)';
+  $('lq').textContent=b?'Cantitate (kg)':'Bucăți';
+  $('pv').textContent='= '+fmt(p*q)+' lei';
+}
+function saveItem(){
+  var p=parseFloat($('pr').value),q=parseFloat($('qt').value),b=$('bulk').checked;
+  if(!(p>=0)||!(q>0)){$('pr').focus();return}
+  var nm=$('nm').value.trim();
+  items.push({code:cur,name:nm,price:p,qty:q,bulk:b});
+  if(cur)memo[cur]={name:nm,price:p,bulk:b};
+  render();$('sheet').style.display='none';
+  if(fromScan)setTimeout(function(){startScan(mode)},350);
+}
+render();
+</script>
+</body>
+</html>
