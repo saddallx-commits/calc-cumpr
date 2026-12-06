@@ -106,30 +106,80 @@ function reset(){
   if(!b.classList.contains('on')){b.classList.add('on');b.textContent='Sigur? Apasă din nou';clearTimeout(rtimer);rtimer=setTimeout(function(){b.classList.remove('on');b.textContent='Resetează'},3000);return}
   items=[];memo={};clearTimeout(rtimer);b.classList.remove('on');b.textContent='Resetează';render();
 }
-function startScan(m){
-  mode=m;
-  if(!window.ZXing){alert('Scanerul nu s-a încărcat. Folosește „+ Manual”.');return}
-  $('scan').style.display='flex';seen='';
+var stream=null,loop=null,det=null,zr=null,frames=0;
+function initDet(){
+  if(det||zr)return;
+  try{if('BarcodeDetector' in window)det=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf']})}catch(e){det=null}
+  if(!det&&window.ZXing){
+    var h=new Map(),F=ZXing.BarcodeFormat;
+    h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.ITF]);
+    h.set(ZXing.DecodeHintType.TRY_HARDER,true);
+    zr=new ZXing.MultiFormatReader();zr.setHints(h);
+  }
+}
+function zxTry(cv){
+  try{return zr.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv)))).getText()}catch(e){return null}
+}
+function scaled(src,w,h,sx,sy,sw,sh,rot){
+  var c=document.createElement('canvas'),x=c.getContext('2d');
+  if(rot){c.width=h;c.height=w;x.translate(h,0);x.rotate(Math.PI/2);x.drawImage(src,sx,sy,sw,sh,0,0,w,h)}
+  else{c.width=w;c.height=h;x.drawImage(src,sx,sy,sw,sh,0,0,w,h)}
+  return c;
+}
+/* caută cod de bare într-o imagine/canvas; încearcă mai multe variante */
+async function findCode(src,W,H,thorough){
+  initDet();
+  var tries=[[0,0,W,H,0]];
+  if(thorough){tries.push([0,H*0.25,W,H*0.5,0],[0,0,W,H,1],[W*0.25,0,W*0.5,H,1])}
+  else tries.push([0,H*0.25,W,H*0.5,0]);
+  for(var i=0;i<tries.length;i++){
+    var t=tries[i],k=Math.min(1,1400/Math.max(t[2],t[3]));
+    var c=scaled(src,Math.round(t[2]*k),Math.round(t[3]*k),t[0],t[1],t[2],t[3],t[4]);
+    if(det){try{var r=await det.detect(c);if(r&&r.length)return r[0].rawValue}catch(e){}}
+    else if(zr){var z=zxTry(c);if(z)return z}
+  }
+  return null;
+}
+async function startScan(m){
+  mode=m;seen='';
+  $('scan').style.display='flex';
   $('cap').style.display=m==='label'?'block':'none';$('phb').style.display='block';
-  $('st').textContent=m==='label'?'Încadrează eticheta de raft și apasă „Citește eticheta”':'Îndreaptă camera spre codul de bare';
-  reader=new ZXing.BrowserMultiFormatReader();
-  reader.decodeFromConstraints({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}},$('vid'),function(res){
-    if(!res)return;
-    var c=res.getText();
-    if(mode==='label'){seen=c;return}
-    var n=Date.now();
-    if(c===lastCode&&n-lastT<2500)return;
-    lastCode=c;lastT=n;
-    if(navigator.vibrate)navigator.vibrate(80);
-    stopScan();gotCode(c);
-  }).catch(function(e){
-    $('cap').style.display='none';$('phb').style.display='block';
-    $('st').textContent='Camera live este blocată în această pagină ('+((e&&e.name)||'eroare')+'). Apasă „Fă poză” ca să folosești aplicația Cameră a telefonului.';
-  });
+  $('st').textContent='Pornesc camera…';
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+  }catch(e){
+    try{stream=await navigator.mediaDevices.getUserMedia({video:true})}catch(e2){
+      $('cap').style.display='none';
+      $('st').textContent='Camera nu poate fi pornită ('+((e2&&e2.name)||'eroare')+'). Permite camera pentru acest site sau apasă „Fă poză”.';
+      return;
+    }
+  }
+  var v=$('vid');v.srcObject=stream;
+  try{await v.play()}catch(e){}
+  try{var tr=stream.getVideoTracks()[0];await tr.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
+  initDet();frames=0;
+  $('st').textContent=m==='label'?'Încadrează eticheta și apasă „Citește eticheta”':'Îndreaptă camera spre codul de bare (ține-o la 10–20 cm)';
+  var busy=false;
+  loop=setInterval(async function(){
+    if(busy||!v.videoWidth||!stream)return;
+    busy=true;frames++;
+    try{
+      var c=await findCode(v,v.videoWidth,v.videoHeight,false);
+      if(c&&stream){
+        if(mode==='label'){seen=c;$('st').textContent='Cod citit: '+c+'. Apasă „Citește eticheta”.'}
+        else{
+          var n=Date.now();
+          if(!(c===lastCode&&n-lastT<2500)){lastCode=c;lastT=n;if(navigator.vibrate)navigator.vibrate(80);stopScan();gotCode(c)}
+        }
+      }else if(mode==='code'&&frames%8===0)$('st').textContent='Caut codul… ține codul drept, în lumină, la 10–20 cm ('+frames+')';
+    }catch(e){}
+    busy=false;
+  },250);
 }
 function stopScan(){
-  try{if(reader)reader.reset()}catch(e){}
-  reader=null;$('scan').style.display='none';
+  clearInterval(loop);loop=null;
+  if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
+  $('vid').srcObject=null;$('scan').style.display='none';
 }
 function gotCode(c){
   var m=memo[c];
@@ -192,7 +242,7 @@ async function runLabel(cv,code){
     var r=await withTimeout(w.recognize(cv),40000);
     out=parseLabel(r.data);
   }catch(e){worker=null;err='Cititorul OCR nu a pornit în această pagină.'}
-  if(!code&&!priceOnly){try{code=(await new ZXing.BrowserMultiFormatReader().decodeFromImageUrl(cv.toDataURL('image/jpeg',0.9))).getText()}catch(e){}}
+  if(!code&&!priceOnly){try{code=await findCode(cv,cv.width,cv.height,true)}catch(e){}}
   $('cap').disabled=false;stopScan();
   var note=err?err+' Introdu prețul manual.':(out.price!==null?'Citit de pe etichetă. Verifică prețul înainte de a adăuga.':'Nu am găsit prețul. Introdu-l manual.');
   if(priceOnly){backToSheet(out.price,note);return}
@@ -222,7 +272,7 @@ $('ph').onchange=async function(){
     cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);
     if(mode==='code'&&!priceOnly){
       stopScan();
-      try{var c=(await new ZXing.BrowserMultiFormatReader().decodeFromImageUrl(cv.toDataURL('image/jpeg',0.92))).getText();gotCode(c)}
+      try{var c=await findCode(cv,cv.width,cv.height,true);if(!c)throw 0;gotCode(c)}
       catch(e){openSheet(null,false,{},'Nu am găsit cod de bare în poză. Încearcă din nou sau introdu manual.')}
     }else runLabel(cv,'');
   }catch(e){$('st').textContent='Nu am putut citi poza. Folosește „+ Manual”.'}
