@@ -32,7 +32,7 @@ main{padding:14px;max-width:560px;margin:auto}
 #scan{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}
 #scan video{flex:1;width:100%;object-fit:cover;min-height:0}
 #scan .t{position:absolute;top:calc(14px + env(safe-area-inset-top,0px));left:12px;right:12px;text-align:center;color:#fff;font-weight:600;text-shadow:0 1px 4px #000}
-#scan .fr{position:absolute;left:8%;right:8%;top:30%;height:30%;border:3px solid #3cc29b;border-radius:14px;pointer-events:none}
+#scan .fr{position:absolute;left:5%;right:5%;top:24%;height:34%;border:3px solid #3cc29b;border-radius:14px;pointer-events:none}
 #scan .b{position:absolute;bottom:calc(20px + env(safe-area-inset-bottom,0px));left:20px;right:20px;display:flex;gap:10px}
 #scan .b button{flex:1;padding:14px;border-radius:12px;border:0;font-size:16px;font-weight:600}
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:30;display:none;align-items:flex-end;overflow:auto}
@@ -44,6 +44,9 @@ input[type=text],input[type=number]{width:100%;padding:13px;font-size:20px;borde
 .sw input{width:22px;height:22px}
 #pv{margin-top:12px;font-size:22px;font-weight:700;text-align:right}
 #msg{font-size:13px;margin-top:6px;color:var(--ac)}
+.chips{display:flex;gap:8px;margin-top:10px}.chip{flex:1;padding:11px 6px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font-size:15px;font-weight:600}.chip.on{background:var(--ac);color:var(--acx);border-color:var(--ac)}
+#lbl{display:none;width:100%;max-height:120px;object-fit:contain;border-radius:8px;margin-bottom:8px;background:#fff}
+.tag{color:var(--ac);font-weight:600}
 </style>
 </head>
 <body>
@@ -51,8 +54,8 @@ input[type=text],input[type=number]{width:100%;padding:13px;font-size:20px;borde
 <main><div id="list"></div></main>
 
 <div class="bar">
-  <button class="btn w" onclick="startScan('code')">📷 Scanează produs (cod de bare)</button>
-  <button class="btn s" onclick="startScan('label')">🏷️ Scanează eticheta</button>
+  <button class="btn w" onclick="startScan('label')">🏷️ Scanează eticheta de preț</button>
+  <button class="btn s" onclick="startScan('code')">📷 Doar cod de bare</button>
   <button class="btn s" onclick="openSheet(null,false,{})">+ Manual</button>
 </div>
 
@@ -66,6 +69,7 @@ input[type=text],input[type=number]{width:100%;padding:13px;font-size:20px;borde
 <div id="sheet"><div class="p">
   <div id="code" style="color:var(--mut);font-size:13px"></div>
   <div id="msg"></div>
+  <img id="lbl" alt="">
   <label>Nume (opțional)</label>
   <input type="text" id="nm" placeholder="ex: Lapte">
   <div class="sw"><input type="checkbox" id="bulk" onchange="calc()"><label for="bulk" style="margin:0;font-size:15px;color:var(--tx)">Produs vrac (preț pe kg)</label></div>
@@ -73,6 +77,7 @@ input[type=text],input[type=number]{width:100%;padding:13px;font-size:20px;borde
     <div><label id="lp">Preț (lei)</label><input type="number" id="pr" inputmode="decimal" step="0.01" oninput="calc()"></div>
     <div><label id="lq">Cantitate</label><input type="number" id="qt" inputmode="decimal" step="0.001" value="1" oninput="calc()"></div>
   </div>
+  <div class="chips" id="chips"></div>
   <div id="pv"></div>
   <button class="btn s" style="width:100%;margin-top:10px" onclick="readPrice()">🏷️ Citește prețul de pe etichetă</button>
   <div class="row" style="margin-top:14px">
@@ -81,11 +86,12 @@ input[type=text],input[type=number]{width:100%;padding:13px;font-size:20px;borde
   </div>
 </div></div>
 
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.7/dist/iife/reader/index.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
 /* Nimic nu se salvează în browser: totul trăiește doar cât e pagina deschisă. */
-var items=[],memo={},cur=null,mode='code',priceOnly=false,saved=null,prevMode='code',fromScan=false,reader=null,lastCode='',lastT=0,seen='',worker=null,rtimer=null;
+var items=[],memo={},cur=null,mode='code',priceOnly=false,saved=null,prevMode='code',fromScan=false,lastCode='',lastT=0,seen='',worker=null,rtimer=null,lblImg='',chipAlts=[],chipSel=0;
 var $=function(i){return document.getElementById(i)};
 function fmt(n){return n.toLocaleString('ro-RO',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
@@ -93,10 +99,11 @@ function render(){
   var t=0;items.forEach(function(x){t+=x.price*x.qty});
   $('total').textContent=fmt(t);
   $('cnt').textContent=items.length+(items.length===1?' produs':' produse');
-  if(!items.length){$('list').innerHTML='<div class="empty">Coșul e gol.<br>Scanează un produs ca să începi.</div>';return}
+  if(!items.length){$('list').innerHTML='<div class="empty">Coșul e gol.<br>Scanează o etichetă de preț ca să începi.</div>';return}
   $('list').innerHTML=items.map(function(x,i){
-    var q=x.bulk?'<span>'+fmt(x.price)+' lei/kg × '+x.qty+' kg</span>':
-      '<span>'+fmt(x.price)+' lei</span><div class="q"><button onclick="chg('+i+',-1)">−</button><b style="display:inline">'+x.qty+'</b><button onclick="chg('+i+',1)">+</button></div>';
+    var tg=x.tag?' · <span class="tag">'+esc(x.tag)+'</span>':'';
+    var q=x.bulk?'<span>'+fmt(x.price)+' lei/kg × '+x.qty+' kg'+tg+'</span>':
+      '<span>'+fmt(x.price)+' lei'+tg+'</span><div class="q"><button onclick="chg('+i+',-1)">−</button><b style="display:inline">'+x.qty+'</b><button onclick="chg('+i+',1)">+</button></div>';
     return '<div class="item"><div class="i"><b>'+esc(x.name||x.code||'Produs')+'</b>'+q+'</div><div class="sub">'+fmt(x.price*x.qty)+'</div><button class="x" onclick="del('+i+')">✕</button></div>'}).join('');
 }
 function chg(i,d){items[i].qty=Math.max(1,items[i].qty+d);render()}
@@ -106,45 +113,281 @@ function reset(){
   if(!b.classList.contains('on')){b.classList.add('on');b.textContent='Sigur? Apasă din nou';clearTimeout(rtimer);rtimer=setTimeout(function(){b.classList.remove('on');b.textContent='Resetează'},3000);return}
   items=[];memo={};clearTimeout(rtimer);b.classList.remove('on');b.textContent='Resetează';render();
 }
-var stream=null,loop=null,det=null,zr=null,frames=0;
-function initDet(){
-  if(det||zr)return;
-  try{if('BarcodeDetector' in window)det=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf']})}catch(e){det=null}
-  if(!det&&window.ZXing){
-    var h=new Map(),F=ZXing.BarcodeFormat;
-    h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.ITF]);
-    h.set(ZXing.DecodeHintType.TRY_HARDER,true);
-    zr=new ZXing.MultiFormatReader();zr.setHints(h);
+/*OCR-START*/
+var det=null,zr=null,zw=null,inited=false;
+function mkc(w,h){var c=document.createElement('canvas');c.width=w;c.height=h;return c}
+function withTimeout(p,ms){return Promise.race([p,new Promise(function(_,r){setTimeout(function(){r(new Error('timeout'))},ms)})])}
+function bmToCanvas(bm,max){var s=Math.min(1,max/Math.max(bm.width,bm.height)),c=mkc(Math.round(bm.width*s),Math.round(bm.height*s));c.getContext('2d').drawImage(bm,0,0,c.width,c.height);return c}
+
+/* ---------- cod de bare ---------- */
+async function initDet(){
+  if(inited)return;inited=true;
+  try{
+    if('BarcodeDetector' in window){
+      var sup=await BarcodeDetector.getSupportedFormats();
+      var f=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','itf','codabar'].filter(function(x){return sup.indexOf(x)>=0});
+      if(f.length)det=new BarcodeDetector({formats:f});
+    }
+  }catch(e){det=null}
+  try{
+    if(window.ZXingWASM){
+      window.ZXingWASM.setZXingModuleOverrides({locateFile:function(f,pre){return /\.wasm$/.test(f)?'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.7/dist/reader/'+f:pre+f}});
+      zw=window.ZXingWASM;
+    }
+  }catch(e){zw=null}
+  if(window.ZXing){
+    try{
+      var h=new Map(),F=ZXing.BarcodeFormat;
+      h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.CODE_93,F.ITF,F.CODABAR]);
+      h.set(ZXing.DecodeHintType.TRY_HARDER,true);
+      zr=new ZXing.MultiFormatReader();zr.setHints(h);
+    }catch(e){zr=null}
   }
 }
 function zxTry(cv){
   try{return zr.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv)))).getText()}catch(e){return null}
 }
-function scaled(src,w,h,sx,sy,sw,sh,rot){
-  var c=document.createElement('canvas'),x=c.getContext('2d');
-  if(rot){c.width=h;c.height=w;x.translate(h,0);x.rotate(Math.PI/2);x.drawImage(src,sx,sy,sw,sh,0,0,w,h)}
-  else{c.width=w;c.height=h;x.drawImage(src,sx,sy,sw,sh,0,0,w,h)}
-  return c;
+/* decupează o zonă, o mărește și o rotește puțin: barele înguste/înclinate de pe etichete se citesc abia așa */
+function tile(src,sx,sy,sw,sh,sc,ang){
+  sc=Math.min(sc,2400/Math.max(sw,sh));
+  var w=Math.max(8,Math.round(sw*sc)),h=Math.max(8,Math.round(sh*sc)),c=mkc(w,h),x=c.getContext('2d');
+  x.fillStyle='#fff';x.fillRect(0,0,w,h);
+  if(ang){x.translate(w/2,h/2);x.rotate(ang*Math.PI/180);x.translate(-w/2,-h/2)}
+  x.imageSmoothingQuality='high';x.drawImage(src,sx,sy,sw,sh,0,0,w,h);return c;
 }
-/* caută cod de bare într-o imagine/canvas; încearcă mai multe variante */
-async function findCode(src,W,H,thorough){
-  initDet();
-  var tries=[[0,0,W,H,0]];
-  if(thorough){tries.push([0,H*0.25,W,H*0.5,0],[0,0,W,H,1],[W*0.25,0,W*0.5,H,1])}
-  else tries.push([0,H*0.25,W,H*0.5,0]);
-  for(var i=0;i<tries.length;i++){
-    var t=tries[i],k=Math.min(1,1400/Math.max(t[2],t[3]));
-    var c=scaled(src,Math.round(t[2]*k),Math.round(t[3]*k),t[0],t[1],t[2],t[3],t[4]);
+/* mărire bicubică (Catmull-Rom) cu rotire mică: zxing citește bare înguste doar dacă marginile sunt clare */
+function cw(t){var t2=t*t,t3=t2*t;return[-0.5*t3+t2-0.5*t,1.5*t3-2.5*t2+1,-1.5*t3+2*t2+0.5*t,0.5*t3-0.5*t2]}
+function tileCubic(src,sx,sy,sw,sh,sc,ang){
+  sc=Math.min(sc,2400/Math.max(sw,sh));
+  var w=Math.max(8,Math.round(sw*sc)),h=Math.max(8,Math.round(sh*sc));
+  var SW=Math.max(1,Math.round(sw)),SH=Math.max(1,Math.round(sh)),s=mkc(SW,SH);
+  s.getContext('2d').drawImage(src,sx,sy,sw,sh,0,0,SW,SH);
+  var sd=s.getContext('2d').getImageData(0,0,SW,SH).data,g=new Float32Array(SW*SH),i;
+  for(i=0;i<SW*SH;i++)g[i]=Math.max(sd[i*4],sd[i*4+1],sd[i*4+2]);
+  var out=mkc(w,h),ox=out.getContext('2d'),od=ox.createImageData(w,h),o=od.data;
+  var r=ang*Math.PI/180,ca=Math.cos(r),sa=Math.sin(r),k=sw/w,x,y,a,b,j;
+  var wx,wy;
+  for(y=0;y<h;y++)for(x=0;x<w;x++){
+    var dx=(x+0.5-w/2)*k,dy=(y+0.5-h/2)*k;
+    var u=dx*ca+dy*sa+SW/2-0.5,v=-dx*sa+dy*ca+SH/2-0.5;
+    var iu=Math.floor(u),iv=Math.floor(v);wx=cw(u-iu);wy=cw(v-iv);
+    var val=0;
+    for(b=0;b<4;b++){
+      var yy=Math.min(SH-1,Math.max(0,iv-1+b)),row=0;
+      for(a=0;a<4;a++){var xx=Math.min(SW-1,Math.max(0,iu-1+a));row+=wx[a]*g[yy*SW+xx]}
+      val+=wy[b]*row;
+    }
+    val=val<0?0:val>255?255:val;j=(y*w+x)*4;o[j]=o[j+1]=o[j+2]=val;o[j+3]=255;
+  }
+  ox.putImageData(od,0,0);return out;
+}
+function codeJobs(W,H,level){
+  var J=[];
+  if(level===0)J.push([0,0,W,H,1,0],[0,H*.25,W,H*.5,1,0]);
+  else if(level===1)J.push([0,H*.2,W,H*.6,1.5,0],[0,H*.2,W,H*.6,1.5,5],[0,H*.2,W,H*.6,1.5,-5]);
+  else[[0,0,W,H],[0,H*.35,W*.65,H*.65],[0,0,W,H*.6]].forEach(function(r){[1,2,3].forEach(function(s){[0,-5,5].forEach(function(a){J.push([r[0],r[1],r[2],r[3],s,a])})})});
+  return J;
+}
+/* level: 0 rapid (cadru video), 1 mediu, 2 amănunțit (poză / etichetă decupată) */
+async function findCode(src,W,H,level){
+  await initDet();
+  var J=codeJobs(W,H,level);
+  for(var i=0;i<J.length;i++){
+    var j=J[i],c=level>0?tileCubic(src,j[0],j[1],j[2],j[3],j[4],j[5]):tile(src,j[0],j[1],j[2],j[3],j[4],j[5]);
     if(det){try{var r=await det.detect(c);if(r&&r.length)return r[0].rawValue}catch(e){}}
-    else if(zr){var z=zxTry(c);if(z)return z}
+    if(zw){
+      try{
+        var rr=await zw.readBarcodes(c.getContext('2d').getImageData(0,0,c.width,c.height),{formats:['EAN13','EAN8','UPCA','UPCE','Code128','Code39','Code93','ITF','Codabar'],tryHarder:true,tryRotate:true,tryDownscale:true,maxNumberOfSymbols:1});
+        if(rr&&rr.length&&rr[0].text)return rr[0].text;
+      }catch(e){zw=null}
+    }
+    if(!zw&&zr){var z=zxTry(c);if(z)return z}
   }
   return null;
 }
+
+/* ---------- găsește eticheta (alb sau portocaliu) în poză ---------- */
+function boxf(m,w,h,rx,ry,any){
+  var t=new Uint8Array(w*h),o=new Uint8Array(w*h),x,y,k,v,p;
+  for(y=0;y<h;y++)for(x=0;x<w;x++){v=any?0:1;
+    for(k=-rx;k<=rx;k++){p=x+k;if(p<0||p>=w)continue;if(any){if(m[y*w+p]){v=1;break}}else if(!m[y*w+p]){v=0;break}}
+    t[y*w+x]=v}
+  for(y=0;y<h;y++)for(x=0;x<w;x++){v=any?0:1;
+    for(k=-ry;k<=ry;k++){p=y+k;if(p<0||p>=h)continue;if(any){if(t[p*w+x]){v=1;break}}else if(!t[p*w+x]){v=0;break}}
+    o[y*w+x]=v}
+  return o;
+}
+function comps(m,w,h){
+  var lab=new Uint8Array(w*h),st=new Int32Array(w*h),res=[];
+  for(var s=0;s<w*h;s++){
+    if(!m[s]||lab[s])continue;
+    var sp=0,x0=w,y0=h,x1=0,y1=0,a=0;st[sp++]=s;lab[s]=1;
+    while(sp){
+      var p=st[--sp],px=p%w,py=(p-px)/w;a++;
+      if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;
+      if(px>0&&m[p-1]&&!lab[p-1]){lab[p-1]=1;st[sp++]=p-1}
+      if(px<w-1&&m[p+1]&&!lab[p+1]){lab[p+1]=1;st[sp++]=p+1}
+      if(py>0&&m[p-w]&&!lab[p-w]){lab[p-w]=1;st[sp++]=p-w}
+      if(py<h-1&&m[p+w]&&!lab[p+w]){lab[p+w]=1;st[sp++]=p+w}
+    }
+    res.push({x:x0,y:y0,w:x1-x0+1,h:y1-y0+1,a:a});
+  }
+  return res;
+}
+function labelBox(cv){
+  var W=cv.width,H=cv.height,k=Math.min(1,400/W),w=Math.round(W*k),h=Math.round(H*k);
+  var c=mkc(w,h),x=c.getContext('2d');x.drawImage(cv,0,0,w,h);
+  var p=x.getImageData(0,0,w,h).data,best=null;
+  ['white','orange'].forEach(function(kind){
+    var m=new Uint8Array(w*h),i,j=0;
+    for(i=0;i<p.length;i+=4,j++){
+      var r=p[i],g=p[i+1],b=p[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;
+      if(kind==='white'){m[j]=(mx>165&&d<mx*0.18)?1:0;continue}
+      if(mx<170||d<mx*0.59)continue;
+      var hh=mx===r?60*(((g-b)/d+6)%6):(mx===g?60*((b-r)/d+2):60*((r-g)/d+4));
+      m[j]=(hh>=6&&hh<=44)?1:0;
+    }
+    m=boxf(boxf(m,w,h,4,2,true),w,h,4,2,false);
+    comps(m,w,h).forEach(function(q){
+      var ar=q.w/q.h,fill=q.a/(q.w*q.h);
+      if(q.w<0.3*w||q.h<0.07*w||ar<1.6||ar>6||fill<0.5)return;
+      var sc=q.a*fill;if(!best||sc>best.sc)best={sc:sc,x:q.x,y:q.y,w:q.w,h:q.h};
+    });
+  });
+  if(!best)return null;
+  var pad=0.012*w,x0=Math.max(0,best.x-pad),y0=Math.max(0,best.y-pad),x1=Math.min(w,best.x+best.w+pad),y1=Math.min(h,best.y+best.h+pad);
+  return {x:Math.round(x0/k),y:Math.round(y0/k),w:Math.round((x1-x0)/k),h:Math.round((y1-y0)/k)};
+}
+
+/* ---------- OCR ---------- */
+function getWorker(){
+  if(worker)return worker;
+  if(typeof Tesseract==='undefined')return Promise.reject(new Error('biblioteca OCR nu s-a încărcat'));
+  var v='5.1.1';
+  worker=Tesseract.createWorker('eng',1,{
+    workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@'+v+'/dist/worker.min.js',
+    corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@'+v,
+    langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',
+    logger:function(m){if(m&&m.status&&/load|init/i.test(m.status)&&$('scan').style.display==='flex'&&typeof m.progress==='number')$('st').textContent='Descarc cititorul OCR… '+Math.round(m.progress*100)+'% (doar prima dată)'}
+  });
+  worker.catch(function(){worker=null});
+  return worker;
+}
+/* imaginea pentru OCR: decupaj, scalat, canal gri sau roșu (text negru pe portocaliu iese clar în roșu), contrast întins */
+function passCanvas(cv,b,tw,ch){
+  var th=Math.max(50,Math.round(b.h*tw/b.w)),c=mkc(tw,th),x=c.getContext('2d');
+  x.imageSmoothingQuality='high';x.drawImage(cv,b.x,b.y,b.w,b.h,0,0,tw,th);
+  var d=x.getImageData(0,0,tw,th),p=d.data,n=tw*th,g=new Uint8Array(n),hist=new Uint32Array(256),i,v;
+  for(i=0;i<n;i++){v=ch==='r'?p[i*4]:Math.round(0.299*p[i*4]+0.587*p[i*4+1]+0.114*p[i*4+2]);g[i]=v;hist[v]++}
+  var lo=0,hi=255,s=0;
+  for(i=0;i<256;i++){s+=hist[i];if(s>=n*0.01){lo=i;break}}
+  s=0;for(i=255;i>=0;i--){s+=hist[i];if(s>=n*0.01){hi=i;break}}
+  if(hi-lo<30){lo=0;hi=255}
+  for(i=0;i<n;i++){v=Math.max(0,Math.min(255,Math.round((g[i]-lo)*255/(hi-lo))));p[i*4]=p[i*4+1]=p[i*4+2]=v;p[i*4+3]=255}
+  x.putImageData(d,0,0);return c;
+}
+function readPass(d){
+  var tk=(d.words||[]).map(function(w){var b=w.bbox;return{t:String(w.text||'').trim(),x0:b.x0,x1:b.x1,cy:(b.y0+b.y1)/2,h:b.y1-b.y0}}).filter(function(t){return t.t});
+  var kg=tk.filter(function(t){return /^\W*1?\s?kg\W*$/i.test(t.t)||/lei\s*\/\s*kg/i.test(t.t)});
+  var pr=[],cardN=0,pennyN=0;
+  tk.forEach(function(t,i){
+    if(/card/i.test(t.t))cardN++;if(/penny/i.test(t.t))pennyN++;
+    var m=/^\W*(\d{1,3})[.,](\d{2})\d?\W*$/.exec(t.t),v=null,h=t.h;
+    if(m)v=parseFloat(m[1]+'.'+m[2]);
+    else if(/^\W*\d{1,3}\W*$/.test(t.t)&&tk[i+1]){
+      var n=tk[i+1],hm=Math.max(t.h,n.h);
+      if(/^\W*\d{2}\W*$/.test(n.t)&&Math.abs(n.cy-t.cy)<0.7*hm&&n.x0-t.x1<1.3*hm){v=parseFloat(t.t.replace(/\D/g,'')+'.'+n.t.replace(/\D/g,''));h=hm}
+    }
+    if(v!==null&&v>0&&v<1000)pr.push({v:v,h:h,cy:t.cy});
+  });
+  var maxH=0;pr.forEach(function(p){if(p.h>maxH)maxH=p.h});
+  var big=[],unit=[];
+  pr.forEach(function(p){
+    var u=kg.some(function(k){return Math.abs(k.cy-p.cy)<1.6*k.h&&p.h<2.2*k.h})||p.h<0.3*maxH;
+    (u?unit:big).push(p.v);
+  });
+  var name='',weight=null,wAll=[],art=null;
+  (d.lines||[]).forEach(function(l){
+    var txt=String(l.text||'').replace(/\s+/g,' ').trim();if(!txt)return;
+    var drained=/greutate|neta|scurs/i.test(txt),mw=/(?:^|\s)(\d{2,4})\s?(?:g|gr)\b/i.exec(txt);
+    if(mw){var wv=parseInt(mw[1],10);if(wv>=20&&wv<=5000){wAll.push(wv);if(!drained&&weight===null)weight=wv}}
+    var ma=/(?:^|\s)(\d{6})(?:\s|$)/.exec(txt);if(ma&&!art)art=ma[1];
+    if(name||/\bpret\b|greutate|scurs|valabil|penny|\blei\b|\bcard\b|\bkg\b|\d[.,]\d/i.test(txt))return;
+    var toks=txt.split(' ').filter(function(s){return /^[A-ZĂÂÎȘȚ0-9][A-ZĂÂÎȘȚ0-9.%'\-]+$/.test(s)&&!/^\d+(G|GR|ML|KG|L)?$/.test(s)});
+    var letters=toks.join('').replace(/[^A-ZĂÂÎȘȚ]/g,'').length;
+    if(toks.length>=2&&letters>=8)name=toks.join(' ');
+  });
+  return {big:big,unit:unit,promo:(cardN>=2||pennyN>=1),name:name,weight:weight,wAll:wAll,art:art};
+}
+function decide(S){
+  var arr=Object.keys(S.votes).map(function(k){
+    var v=parseFloat(k),n=S.votes[k],bonus=0;
+    S.units.forEach(function(u){S.wAll.forEach(function(w){if(Math.abs(u*w/1000-v)<0.011)bonus=2})});
+    return {v:v,n:n+bonus};
+  }).sort(function(a,b){return b.n-a.n||b.v-a.v});
+  if(!arr.length)return {sure:false};
+  var A=arr[0];
+  if(S.promo){
+    var B=null;
+    arr.forEach(function(c){if(B||c.v===A.v)return;var lo=Math.min(c.v,A.v),hi=Math.max(c.v,A.v);if(lo/hi>=0.3&&lo/hi<=0.98)B=c});
+    if(B){
+      var card=Math.min(A.v,B.v),reg=Math.max(A.v,B.v);
+      return {sure:A.n>=2&&B.n>=2,price:card,alts:[{label:'Cu card',v:card},{label:'Fără card',v:reg}]};
+    }
+  }
+  var s2=arr[1];
+  return {sure:A.n>=3&&(!s2||A.n-s2.n>=2),price:A.v,alts:[],unsure:!!(s2&&s2.n*2>=A.n)};
+}
+function supports(d,c){
+  var a=d.split(' '),b=c.split(' '),j=0;
+  for(var i=0;i<a.length;i++){
+    while(j<b.length&&b[j].indexOf(a[i])!==0)j++;
+    if(j>=b.length)return false;
+    j++;
+  }
+  return true;
+}
+function pickName(nv){
+  var ks=Object.keys(nv);if(!ks.length)return '';
+  var best=null;
+  ks.forEach(function(c){
+    var sup=0;ks.forEach(function(d){if(d===c||supports(d,c))sup+=nv[d]});
+    var sc=(sup>=2?1000:0)+sup*10+c.length/100;
+    if(!best||sc>best.sc)best={c:c,sc:sc};
+  });
+  return best.c;
+}
+function titleCase(s){return s.toLowerCase().replace(/(^|[\s\-])([a-zăâîșț])/g,function(_,a,b){return a+b.toUpperCase()})}
+async function readLabel(w,cv,b,st){
+  var plan=[['r',1400,'6'],['g',1400,'6'],['r',1100,'11'],['g',1100,'6'],['r',1400,'11'],['g',900,'11']];
+  var S={votes:{},units:[],wAll:[],promo:false},nv={},wv={},av={},dec={};
+  for(var k=0;k<plan.length;k++){
+    st('Citesc eticheta… '+(k+1)+'/'+plan.length);
+    await w.setParameters({tessedit_char_whitelist:'',tessedit_pageseg_mode:plan[k][2],user_defined_dpi:'300'});
+    var d=(await w.recognize(passCanvas(cv,b,plan[k][1],plan[k][0]))).data,p=readPass(d),seenV={};
+    p.big.forEach(function(v){var key=v.toFixed(2);if(!seenV[key]){seenV[key]=1;S.votes[key]=(S.votes[key]||0)+1}});
+    p.unit.forEach(function(u){if(u>=5)S.units.push(u)});
+    p.wAll.forEach(function(x){S.wAll.push(x)});
+    if(p.promo)S.promo=true;
+    if(p.name)nv[p.name]=(nv[p.name]||0)+1;
+    if(p.weight)wv[p.weight]=(wv[p.weight]||0)+1;
+    if(p.art)av[p.art]=(av[p.art]||0)+1;
+    dec=decide(S);
+    if(k>=2&&dec.sure&&Object.keys(nv).length)break;
+  }
+  var bw=null,bn=0;Object.keys(wv).forEach(function(x){if(wv[x]>bn){bn=wv[x];bw=x}});
+  var ba=null,an=0;Object.keys(av).forEach(function(x){if(av[x]>an){an=av[x];ba=x}});
+  var name=pickName(nv);
+  if(name){name=titleCase(name);if(bw&&bn>=2)name+=' '+bw+' g'}
+  return {price:dec.price!==undefined?dec.price:null,alts:dec.alts||[],unsure:!!dec.unsure||(dec.price!==undefined&&!dec.sure),name:name,art:ba};
+}
+/*OCR-END*/
 async function startScan(m){
   mode=m;seen='';
   $('scan').style.display='flex';
-  $('cap').style.display=m==='label'?'block':'none';$('phb').style.display='block';
+  $('cap').style.display=m==='label'?'block':'none';$('phb').style.display='block';$('cap').disabled=false;
   $('st').textContent='Pornesc camera…';
+  if(m==='label'){try{getWorker().catch(function(){})}catch(e){}}
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
   }catch(e){
@@ -157,25 +400,26 @@ async function startScan(m){
   var v=$('vid');v.srcObject=stream;
   try{await v.play()}catch(e){}
   try{var tr=stream.getVideoTracks()[0];await tr.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
-  initDet();frames=0;
-  $('st').textContent=m==='label'?'Încadrează eticheta și apasă „Citește eticheta”':'Îndreaptă camera spre codul de bare (ține-o la 10–20 cm)';
+  await initDet();frames=0;
+  $('st').textContent=m==='label'?'Încadrează toată eticheta (alb sau portocaliu) și apasă „Citește eticheta”':'Îndreaptă camera spre codul de bare (ține-o la 10–20 cm)';
   var busy=false;
   loop=setInterval(async function(){
     if(busy||!v.videoWidth||!stream)return;
     busy=true;frames++;
     try{
-      var c=await findCode(v,v.videoWidth,v.videoHeight,false);
+      var c=await findCode(v,v.videoWidth,v.videoHeight,frames%4===0?1:0);
       if(c&&stream){
         if(mode==='label'){seen=c;$('st').textContent='Cod citit: '+c+'. Apasă „Citește eticheta”.'}
         else{
           var n=Date.now();
           if(!(c===lastCode&&n-lastT<2500)){lastCode=c;lastT=n;if(navigator.vibrate)navigator.vibrate(80);stopScan();gotCode(c)}
         }
-      }else if(mode==='code'&&frames%8===0)$('st').textContent='Caut codul… ține codul drept, în lumină, la 10–20 cm ('+frames+')';
+      }else if(mode==='code'&&frames%8===0)$('st').textContent='Caut codul… ține codul drept, în lumină, la 10–20 cm ('+frames+'). Dacă nu merge, scanează eticheta de preț.';
     }catch(e){}
     busy=false;
   },250);
 }
+var stream=null,loop=null,frames=0;
 function stopScan(){
   clearInterval(loop);loop=null;
   if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
@@ -185,96 +429,58 @@ function gotCode(c){
   var m=memo[c];
   if(m&&!m.bulk){
     var e=items.find(function(x){return x.code===c&&!x.bulk});
-    if(e)e.qty++;else items.push({code:c,name:m.name,price:m.price,qty:1,bulk:false});
+    if(e)e.qty++;else items.push({code:c,name:m.name,price:m.price,qty:1,bulk:false,tag:m.tag||''});
     render();setTimeout(function(){startScan('code')},350);return;
   }
   openSheet(c,true,m||{});
 }
-/* ---------- OCR ---------- */
-function withTimeout(p,ms){return Promise.race([p,new Promise(function(_,r){setTimeout(function(){r(new Error('timeout'))},ms)})])}
-function getWorker(){
-  if(worker)return worker;
-  var v='5.1.1';
-  worker=Tesseract.createWorker('eng',1,{
-    workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@'+v+'/dist/worker.min.js',
-    corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@'+v,
-    langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'
-  });
-  return worker;
-}
-function priceOf(t){var m=/^(\d{1,3})[.,](\d{2})$/.exec(t.replace(/[^\d.,]/g,''));return m?parseFloat(m[1]+'.'+m[2]):null}
-function hOf(w,s){return (w.bbox.y1-w.bbox.y0)/s}
-async function readLabel(w,mk,st){
-  var cand=[],names=[];
-  st('Citesc textul etichetei…');
-  await w.setParameters({tessedit_char_whitelist:'',tessedit_pageseg_mode:'3'});
-  var r=await w.recognize(mk(1,0));
-  (r.data.lines||[]).forEach(function(l){
-    var txt=l.text||'',ws=l.words||[];
-    var unit=/(\/\s*(kg|l|litru|buc)|lei\s*\/|ron\s*\/|\bkg\b|\bpre[tț]\s*\/)/i.test(txt);
-    ws.forEach(function(x,i){
-      var t=x.text.replace(/[^\d.,]/g,''),h=hOf(x,1),v=priceOf(t);
-      if(v===null&&/^\d{1,3}$/.test(t)&&ws[i+1]){
-        var n=ws[i+1],t2=n.text.replace(/[^\d]/g,'');
-        if(/^\d{2}$/.test(t2)&&hOf(n,1)<0.8*h)v=parseFloat(t+'.'+t2);
-      }
-      if(v!==null&&v>0)cand.push({v:v,h:h,u:unit});
-    });
-    var letters=(txt.match(/[A-Za-zĂÂÎȘȚăâîșț]/g)||[]).length,digits=(txt.match(/\d/g)||[]).length;
-    if(!unit&&letters>=4&&digits<letters*0.3)names.push({t:txt.trim(),n:letters});
-  });
-  await w.setParameters({tessedit_char_whitelist:'0123456789,.',tessedit_pageseg_mode:'11'});
-  var plan=[[0.5,0],[0.33,0],[0.25,0],[0.18,0],[0.5,1],[0.33,1]];
-  for(var k=0;k<plan.length;k++){
-    st('Citesc prețul… '+(k+1)+'/'+plan.length);
-    var d=await w.recognize(mk(plan[k][0],plan[k][1]));
-    (d.data.words||[]).forEach(function(x){var v=priceOf(x.text);if(v!==null&&v>0)cand.push({v:v,h:hOf(x,plan[k][0])})});
-  }
-    var pool=cand.filter(function(c){return !c.u});if(!pool.length)pool=cand;
-  var price=null;
-  if(pool.length){
-    var mx=Math.max.apply(null,pool.map(function(c){return c.h}));
-    price=Math.min.apply(null,pool.filter(function(c){return c.h>=0.85*mx}).map(function(c){return c.v}));
-  }
-  names.sort(function(a,b){return b.n-a.n});
-  return {price:price,name:names[0]?names[0].t.slice(0,40):''};
-}
-
-
-function mkImg(cv){return function(s,inv){
-  var w=Math.round(1000*s),h=Math.round(w*cv.height/cv.width),c=document.createElement('canvas');
-  c.width=w;c.height=h;var x=c.getContext('2d');x.drawImage(cv,0,0,w,h);
-  var d=x.getImageData(0,0,w,h),p=d.data;
-  for(var i=0;i<p.length;i+=4){var g=0.299*p[i]+0.587*p[i+1]+0.114*p[i+2];if(inv)g=255-g;p[i]=p[i+1]=p[i+2]=g}
-  x.putImageData(d,0,0);return c}}
-function capture(){
+/* poza se face la rezoluție maximă când browserul permite (mult mai clară decât un cadru video) */
+async function capture(){
   var v=$('vid');if(!v.videoWidth)return;
-  var cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;
-  cv.getContext('2d').drawImage(v,0,0);runLabel(cv,seen)}
-async function runLabel(cv,code){
-  $('scan').style.display='flex';$('cap').disabled=true;$('phb').style.display='block';$('st').textContent='Citesc eticheta… (prima dată poate dura)';
-  var out={price:null,name:''},err='';
+  $('cap').disabled=true;$('st').textContent='Fac poza…';
+  var cv=null;
   try{
-    var w=await withTimeout(getWorker(),40000);
-    out=await withTimeout(readLabel(w,mkImg(cv),function(t){$('st').textContent=t}),150000);
-  }catch(e){worker=null;err='Cititorul OCR nu a pornit în această pagină.'}
-  if(!code&&!priceOnly){try{code=await findCode(cv,cv.width,cv.height,true)}catch(e){}}
+    var tr=stream&&stream.getVideoTracks()[0];
+    if(tr&&window.ImageCapture){var blob=await withTimeout(new ImageCapture(tr).takePhoto(),3500);cv=bmToCanvas(await createImageBitmap(blob),2600)}
+  }catch(e){cv=null}
+  if(!cv){cv=mkc(v.videoWidth,v.videoHeight);cv.getContext('2d').drawImage(v,0,0)}
+  runLabel(cv,seen);
+}
+async function runLabel(cv,code){
+  $('scan').style.display='flex';$('cap').disabled=true;$('phb').style.display='block';$('st').textContent='Caut eticheta în poză…';
+  var b=null;try{b=labelBox(cv)}catch(e){}
+  var found=!!b;if(!b)b={x:0,y:0,w:cv.width,h:cv.height};
+  var cw=Math.min(b.w,2600),cc=mkc(cw,Math.round(b.h*cw/b.w));cc.getContext('2d').drawImage(cv,b.x,b.y,b.w,b.h,0,0,cc.width,cc.height);
+  lblImg='';try{var pv=mkc(640,Math.max(40,Math.round(640*cc.height/cc.width)));pv.getContext('2d').drawImage(cc,0,0,pv.width,pv.height);lblImg=pv.toDataURL('image/jpeg',0.6)}catch(e){}
+  var out={price:null,alts:[],name:'',art:null},err='';
+  if(!code&&!priceOnly){$('st').textContent='Caut codul de bare…';try{code=await findCode(cc,cc.width,cc.height,2)}catch(e){}}
+  try{
+    var w=await withTimeout(getWorker(),90000);
+    out=await withTimeout(readLabel(w,cc,{x:0,y:0,w:cc.width,h:cc.height},function(t){$('st').textContent=t}),150000);
+  }catch(e){worker=null;err='Cititorul OCR nu a pornit ('+((e&&e.message)||e)+').'}
+  if(!code&&out.art&&!priceOnly)code='Art. '+out.art;
   $('cap').disabled=false;stopScan();
-  var note=err?err+' Introdu prețul manual.':(out.price!==null?'Citit de pe etichetă. Verifică prețul înainte de a adăuga.':'Nu am găsit prețul. Introdu-l manual.');
-  if(priceOnly){backToSheet(out.price,note);return}
+  var note;
+  if(err)note=err+' Introdu prețul manual (poza etichetei e mai jos).';
+  else if(out.price===null)note=(found?'':'Nu am găsit eticheta în poză. ')+'Nu am găsit prețul. Introdu-l manual.';
+  else note=(out.alts.length?'Etichetă cu preț Penny Card: alege prețul de mai jos. ':'Citit de pe etichetă. ')+(out.unsure?'Citire nesigură, verifică! ':'Verifică prețul înainte de a adăuga.');
+  if(priceOnly){backToSheet(out,note);return}
   var m=memo[code]||{};
-  openSheet(code||null,true,{name:out.name||m.name||'',price:out.price!==null?out.price:m.price,bulk:m.bulk},note);
+  openSheet(code||null,true,{name:out.name||m.name||'',price:out.price!==null?out.price:m.price,bulk:m.bulk,alts:out.alts},note);
 }
 /* citește doar prețul pentru produsul deja scanat */
 function readPrice(){
   saved={code:cur,nm:$('nm').value,bulk:$('bulk').checked,qt:$('qt').value,pr:$('pr').value};
   priceOnly=true;prevMode=mode;$('sheet').style.display='none';startScan('label');
 }
-function backToSheet(price,note){
+function showLbl(){var i=$('lbl');if(lblImg){i.src=lblImg;i.style.display='block'}else{i.removeAttribute('src');i.style.display='none'}}
+function backToSheet(out,note){
   priceOnly=false;mode=prevMode;var s=saved;saved=null;if(!s)return;
+  out=out||{};
   cur=s.code;$('code').textContent=s.code?'Cod: '+s.code:'Produs fără cod';
-  $('nm').value=s.nm;$('bulk').checked=s.bulk;$('qt').value=s.qt;
-  $('pr').value=price!=null?price:s.pr;$('msg').textContent=note||'';
+  $('nm').value=s.nm||out.name||'';$('bulk').checked=s.bulk;$('qt').value=s.qt;
+  $('pr').value=out.price!=null?out.price:s.pr;$('msg').textContent=note||'';
+  setChips(out.alts||[],0);showLbl();
   $('sheet').style.display='flex';calc();
 }
 function closeScan(){stopScan();if(priceOnly)backToSheet(null,'')}
@@ -283,18 +489,17 @@ function pickPhoto(){$('ph').value='';$('ph').click()}
 $('ph').onchange=async function(){
   var f=this.files[0];if(!f)return;
   try{
-    var bm=await createImageBitmap(f),s=Math.min(1,1800/Math.max(bm.width,bm.height));
-    var cv=document.createElement('canvas');cv.width=Math.round(bm.width*s);cv.height=Math.round(bm.height*s);
-    cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);
+    var cv=bmToCanvas(await createImageBitmap(f),2600);
     if(mode==='code'&&!priceOnly){
       stopScan();
-      try{var c=await findCode(cv,cv.width,cv.height,true);if(!c)throw 0;gotCode(c)}
-      catch(e){openSheet(null,false,{},'Nu am găsit cod de bare în poză. Încearcă din nou sau introdu manual.')}
+      try{var c=await findCode(cv,cv.width,cv.height,2);if(!c)throw 0;gotCode(c)}
+      catch(e){openSheet(null,false,{},'Nu am găsit cod de bare în poză. Încearcă „Scanează eticheta de preț” sau introdu manual.')}
     }else runLabel(cv,'');
   }catch(e){$('st').textContent='Nu am putut citi poza. Folosește „+ Manual”.'}
 };
 /* ---------- formular ---------- */
 function lookupName(c){
+  if(!/^\d{8,14}$/.test(c))return Promise.resolve('');
   var ac=new AbortController(),t=setTimeout(function(){ac.abort()},5000);
   return fetch('https://world.openfoodfacts.org/api/v2/product/'+encodeURIComponent(c)+'.json?fields=product_name,product_name_ro,brands',{signal:ac.signal})
     .then(function(r){return r.json()}).then(function(j){
@@ -304,20 +509,25 @@ function lookupName(c){
       return (b&&n.toLowerCase().indexOf(b.toLowerCase())<0?b+' ':'')+n;
     }).catch(function(){clearTimeout(t);return ''});
 }
+function setChips(alts,sel){
+  chipAlts=alts||[];chipSel=sel||0;
+  $('chips').innerHTML=chipAlts.map(function(a,i){return '<button class="chip'+(i===chipSel?' on':'')+'" onclick="pickChip('+i+')">'+esc(a.label)+' '+fmt(a.v)+'</button>'}).join('');
+}
+function pickChip(i){chipSel=i;$('pr').value=chipAlts[i].v;setChips(chipAlts,i);calc()}
 function openSheet(c,scan,m,msg){
   cur=c;fromScan=scan;m=m||{};
   $('code').textContent=c?'Cod: '+c:'Produs fără cod';
   $('msg').textContent=msg||'';
   $('nm').value=m.name||'';$('bulk').checked=!!m.bulk;
   $('pr').value=m.price!=null?m.price:'';$('qt').value=1;
+  setChips(m.alts||[],0);showLbl();lblImg='';
   $('sheet').style.display='flex';calc();
   setTimeout(function(){$('pr').focus()},100);
   if(c&&!$('nm').value){
-    var base=msg||'';$('msg').textContent=(base?base+' ':'')+'Caut numele produsului…';
+    var base=msg||'';
     lookupName(c).then(function(n){
       if(cur!==c)return;
       if(n&&!$('nm').value){$('nm').value=n;$('msg').textContent=(base?base+' ':'')+'Nume găsit online – verifică-l.'}
-      else $('msg').textContent=base;
     });
   }
 }
@@ -331,9 +541,10 @@ function calc(){
 function saveItem(){
   var p=parseFloat($('pr').value),q=parseFloat($('qt').value),b=$('bulk').checked;
   if(!(p>=0)||!(q>0)){$('pr').focus();return}
-  var nm=$('nm').value.trim();
-  items.push({code:cur,name:nm,price:p,qty:q,bulk:b});
-  if(cur)memo[cur]={name:nm,price:p,bulk:b};
+  var nm=$('nm').value.trim(),tag='';
+  if(chipAlts.length&&Math.abs(chipAlts[chipSel].v-p)<0.001)tag=chipAlts[chipSel].label.toLowerCase();
+  items.push({code:cur,name:nm,price:p,qty:q,bulk:b,tag:tag});
+  if(cur)memo[cur]={name:nm,price:p,bulk:b,tag:tag};
   render();$('sheet').style.display='none';
   if(fromScan)setTimeout(function(){startScan(mode)},350);
 }
